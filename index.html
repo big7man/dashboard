@@ -93,13 +93,14 @@ const kl=a=>a.map(k=>({t:k[0],o:+k[1],h:+k[2],l:+k[3],c:+k[4],v:+k[5]}));
 const store={get(k,d){try{const v=localStorage.getItem(k);return v==null?d:v}catch(e){return d}},set(k,v){try{localStorage.setItem(k,v)}catch(e){}}};
 
 async function analyze(sym){
-  const [d,h4,oi,ls,top,pi]=await Promise.all([
+  const [d,h4,oi,ls,top,pi,oiRt]=await Promise.all([
     j(`/fapi/v1/klines?symbol=${sym}&interval=1d&limit=90`).then(kl),
     j(`/fapi/v1/klines?symbol=${sym}&interval=4h&limit=120`).then(kl),
-    j(`/futures/data/openInterestHist?symbol=${sym}&period=1h&limit=49`),
-    j(`/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=1h&limit=25`),
-    j(`/futures/data/topLongShortPositionRatio?symbol=${sym}&period=1h&limit=25`),
-    j(`/fapi/v1/premiumIndex?symbol=${sym}`)]);
+    j(`/futures/data/openInterestHist?symbol=${sym}&period=5m&limit=289`),
+    j(`/futures/data/globalLongShortAccountRatio?symbol=${sym}&period=5m&limit=289`),
+    j(`/futures/data/topLongShortPositionRatio?symbol=${sym}&period=5m&limit=289`),
+    j(`/fapi/v1/premiumIndex?symbol=${sym}`),
+    j(`/fapi/v1/openInterest?symbol=${sym}`)]);
   const n=d.length,last=d[n-1].c;
   // capitulation: one of the last 5 daily candles
   let cap=null;
@@ -107,17 +108,17 @@ async function analyze(sym){
     const wick=(Math.min(x.o,x.c)-x.l)/rng,upper=(x.c-x.l)/rng>=0.5,vr=x.v/avg;
     if(vr>=2&&wick>=0.4&&upper)cap={i,date:new Date(x.t).toISOString().slice(5,10),vr,h:x.h,l:x.l}}
   let capBreak=false;if(cap)for(let i=cap.i+1;i<n;i++)if(d[i].c>cap.h)capBreak=true;
-  const oiNow=+oi[oi.length-1].sumOpenInterest,oi24=+oi[oi.length-25].sumOpenInterest,oiChg=(oiNow/oi24-1)*100;
+  const oiNow=+oiRt.openInterest,oi24=+oi[0].sumOpenInterest,oiChg=(oiNow/oi24-1)*100;
   const lsNow=+ls[ls.length-1].longShortRatio,ls24=+ls[0].longShortRatio;
   const topNow=+top[top.length-1].longShortRatio,top24=+top[0].longShortRatio;
   const fund=+pi.lastFundingRate*100;
   const kijD=mid(d,n-1,26);const m=h4.length;const cloudTop=Math.max((mid(h4,m-27,9)+mid(h4,m-27,26))/2,mid(h4,m-27,52));
   const chg24=(last/d[n-2].c-1)*100;
-  const flush=[oiChg<=-8,fund<=-0.01,lsNow<=2];
+  const lsBig=sym==='BTCUSDT'||sym==='ETHUSDT';const flush=[oiChg<=-8,fund<=-0.01,lsBig?lsNow<=2:lsNow<=ls24*0.75];
   const s1=!!cap&&flush.some(Boolean),s2=s1&&capBreak,s3=last>kijD&&last>cloudTop;
   const stage=s3?3:s2?2:s1?1:0;
-  return {sym,last,chg24,cap,capBreak,oiChg,lsNow,ls24,topNow,top24,fund,kijD,cloudTop,stage,flush,
-    oiSeries:oi.map(x=>+x.sumOpenInterest),pxSeries:h4.slice(-12).map(x=>x.c)};
+  return {sym,lsBig,last,chg24,cap,capBreak,oiChg,lsNow,ls24,topNow,top24,fund,kijD,cloudTop,stage,flush,
+    oiSeries:oi.filter((x,i)=>i%6===0).map(x=>+x.sumOpenInterest).concat(oiNow),lsTime:+ls[ls.length-1].timestamp,pxSeries:h4.slice(-12).map(x=>x.c)};
 }
 const STAGE=['0 · 대기','1 · 투매 감지','2 · 바닥 확인','3 · 추세 전환'];
 function spark(vals,color){if(!vals||vals.length<2)return '';const mn=Math.min(...vals),mx=Math.max(...vals),w=300,h=46;
@@ -138,13 +139,13 @@ function card(r,name){
    ${li(!!r.cap,false,'투매일 (거래량 2배+ · 아래꼬리)',r.cap?`${r.cap.date} · ${fmt(r.cap.vr,1)}배`:'없음')}
    ${li(r.flush[0],r.oiChg<0,'OI 24시간 −8% 이하',pd(r.oiChg))}
    ${li(r.flush[1],r.fund<0,'펀딩비 −0.01% 이하',fmt(r.fund,4)+'%')}
-   ${li(r.flush[2],r.lsNow<r.ls24,'개인 롱숏 2 이하',`${fmt(r.ls24,2)} → ${fmt(r.lsNow,2)}`)}
+   ${li(r.flush[2],r.lsNow<r.ls24,r.lsBig?'개인 롱숏 2 이하':'개인 롱숏 24시간 −25%',`${fmt(r.ls24,2)} → ${fmt(r.lsNow,2)}`)}
    ${li(r.topNow>r.top24,false,'큰손 롱숏 상승 (참고)',`${fmt(r.top24,2)} → ${fmt(r.topNow,2)}`)}
    ${li(r.capBreak,false,'투매일 고점 돌파',r.cap?(r.capBreak?'돌파':'대기 '+fmt(r.cap.h,dp)):'—')}
    ${li(r.last>r.cloudTop,false,'4시간봉 구름 위',fmt(r.cloudTop,dp))}
    ${li(r.last>r.kijD,false,'일봉 기준선 위',fmt(r.kijD,dp))}
   </ul>
-  <div class="sub" style="margin-top:8px">OI 48시간</div>${spark(r.oiSeries,'currentColor')}
+  <div class="sub" style="margin-top:8px">OI 24시간 · OI는 실시간, 롱숏은 ${new Date(r.lsTime).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'})} 기준(5분 단위)</div>${spark(r.oiSeries,'currentColor')}
   ${pos}
   </article>`}
 let busy=false;

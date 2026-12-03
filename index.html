@@ -73,7 +73,7 @@ li em{font-style:normal;font-variant-numeric:tabular-nums;color:var(--mute);whit
   <table>
     <tr><th>단계</th><th>조건</th><th>행동</th></tr>
     <tr><td>0 대기</td><td>신호 없음</td><td>아무것도 안 함</td></tr>
-    <tr><td>1 투매</td><td>투매일(거래량 2배+, 긴 아래꼬리) + 레버리지 털림 신호 하나 이상(OI 24시간 −8%, 펀딩비 −0.01% 이하, 개인 롱숏 2 이하)</td><td>지켜봄</td></tr>
+    <tr><td>1 투매</td><td>투매일(거래량 2배+, 긴 아래꼬리) + 레버리지 털림 신호 하나 이상(OI 24시간 고점 대비 −8%, 펀딩비 −0.01% 이하, 개인 롱숏 2 이하)</td><td>지켜봄</td></tr>
     <tr><td>2 바닥 확인</td><td>1단계 뒤 일봉 종가가 투매일 고점 돌파</td><td>1배로 작게 매수 (재산 1~2% 위험)</td></tr>
     <tr><td>3 추세 전환</td><td>일봉 기준선 위 + 4시간봉 구름 위</td><td>비중 확대 검토</td></tr>
   </table>
@@ -108,16 +108,16 @@ async function analyze(sym){
     const wick=(Math.min(x.o,x.c)-x.l)/rng,upper=(x.c-x.l)/rng>=0.5,vr=x.v/avg;
     if(vr>=2&&wick>=0.4&&upper)cap={i,date:new Date(x.t).toISOString().slice(5,10),vr,h:x.h,l:x.l}}
   let capBreak=false;if(cap)for(let i=cap.i+1;i<n;i++)if(d[i].c>cap.h)capBreak=true;
-  const oiNow=+oiRt.openInterest,oi24=+oi[0].sumOpenInterest,oiChg=(oiNow/oi24-1)*100;
+  const oiNow=+oiRt.openInterest,oi24=+oi[0].sumOpenInterest,oiPeak=Math.max(oiNow,...oi.map(x=>+x.sumOpenInterest)),oiPk=(oiNow/oiPeak-1)*100,oiChg=(oiNow/oi24-1)*100;
   const lsNow=+ls[ls.length-1].longShortRatio,ls24=+ls[0].longShortRatio;
   const topNow=+top[top.length-1].longShortRatio,top24=+top[0].longShortRatio;
   const fund=+pi.lastFundingRate*100;
   const kijD=mid(d,n-1,26);const m=h4.length;const cloudTop=Math.max((mid(h4,m-27,9)+mid(h4,m-27,26))/2,mid(h4,m-27,52));
   const chg24=(last/d[n-2].c-1)*100;
-  const lsBig=sym==='BTCUSDT'||sym==='ETHUSDT';const flush=[oiChg<=-8,fund<=-0.01,lsBig?lsNow<=2:lsNow<=ls24*0.75];
+  const lsBig=sym==='BTCUSDT'||sym==='ETHUSDT';const flush=[oiChg<=-8||oiPk<=-8,fund<=-0.01,lsBig?lsNow<=2:lsNow<=ls24*0.75];
   const s1=!!cap&&flush.some(Boolean),s2=s1&&capBreak,s3=last>kijD&&last>cloudTop;
   const stage=s3?3:s2?2:s1?1:0;
-  return {sym,lsBig,last,chg24,cap,capBreak,oiChg,lsNow,ls24,topNow,top24,fund,kijD,cloudTop,stage,flush,
+  return {sym,lsBig,oiPk,last,chg24,cap,capBreak,oiChg,lsNow,ls24,topNow,top24,fund,kijD,cloudTop,stage,flush,
     oiSeries:oi.filter((x,i)=>i%6===0).map(x=>+x.sumOpenInterest).concat(oiNow),lsTime:+ls[ls.length-1].timestamp,pxSeries:h4.slice(-12).map(x=>x.c)};
 }
 const STAGE=['0 · 대기','1 · 투매 감지','2 · 바닥 확인','3 · 추세 전환'];
@@ -137,7 +137,8 @@ function card(r,name){
   <div class="slabel">${STAGE[r.stage]}</div>
   <ul>
    ${li(!!r.cap,false,'투매일 (거래량 2배+ · 아래꼬리)',r.cap?`${r.cap.date} · ${fmt(r.cap.vr,1)}배`:'없음')}
-   ${li(r.flush[0],r.oiChg<0,'OI 24시간 −8% 이하',pd(r.oiChg))}
+   ${li(r.oiPk<=-8,r.oiPk<=-3,'OI 24시간 고점 대비 −8% 이하',pd(r.oiPk))}
+   ${li(r.oiChg<=-8,r.oiChg<0,'OI 24시간 전 대비 (참고)',pd(r.oiChg))}
    ${li(r.flush[1],r.fund<0,'펀딩비 −0.01% 이하',fmt(r.fund,4)+'%')}
    ${li(r.flush[2],r.lsNow<r.ls24,r.lsBig?'개인 롱숏 2 이하':'개인 롱숏 24시간 −25%',`${fmt(r.ls24,2)} → ${fmt(r.lsNow,2)}`)}
    ${li(r.topNow>r.top24,false,'큰손 롱숏 상승 (참고)',`${fmt(r.top24,2)} → ${fmt(r.topNow,2)}`)}

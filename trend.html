@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>추세 전환 확인</title>
+<style>
+body{margin:0;background:#0f1115;color:#e5e7eb;font:14px/1.45 -apple-system,system-ui,"Apple SD Gothic Neo",sans-serif}
+header{padding:12px 14px;border-bottom:1px solid #262a33;position:sticky;top:0;background:#0f1115;z-index:2}
+h1{font-size:17px;margin:0 0 4px}.sub{color:#9ca3af;font-size:12px}
+a{color:#93c5fd}
+.wrap{padding:10px 12px;max-width:760px;margin:auto}
+.card{background:#171a21;border:1px solid #262a33;border-radius:12px;padding:12px;margin:10px 0}
+.top{display:flex;justify-content:space-between;align-items:center;gap:8px}
+.name{font-size:17px;font-weight:700}.px{color:#d1d5db}
+.badge{padding:3px 9px;border-radius:999px;font-weight:700;font-size:13px;color:#fff;white-space:nowrap}
+.todo{margin:8px 0;padding:8px;border-radius:8px;background:#1f2430;font-size:13px}
+.grp{margin-top:8px}.grp b{font-size:13px;color:#cbd5e1}
+.ck{font-size:13px;color:#9ca3af;padding:1px 0}.ck.ok{color:#e5e7eb}
+.ev{font-size:12px;color:#9ca3af;margin-top:6px}
+.lv{display:grid;grid-template-columns:1fr 1fr;gap:4px;font-size:12px;margin-top:8px;color:#cbd5e1}
+.lv span{background:#1f2430;border-radius:6px;padding:4px 6px}
+.ctl{display:flex;flex-wrap:wrap;gap:6px;align-items:center;font-size:13px}
+input,select,button{background:#1f2430;color:#e5e7eb;border:1px solid #374151;border-radius:8px;padding:6px 8px;font-size:13px}
+button{cursor:pointer}button.pri{background:#2563eb;border-color:#2563eb}
+table{width:100%;border-collapse:collapse;font-size:12px;margin-top:8px}
+th,td{padding:5px 4px;border-bottom:1px solid #262a33;text-align:right}th:first-child,td:first-child{text-align:left}
+.asof{background:#7c2d12;color:#fff;padding:6px 10px;border-radius:8px;margin:8px 0;font-size:13px}
+.err{color:#fca5a5}.muted{color:#6b7280;font-size:12px}
+</style></head><body>
+<header><h1>추세 전환 확인 대시보드</h1>
+<div class="sub" id="upd">불러오는 중…</div>
+<div class="sub"><a href="index.html">← 바닥 신호 대시보드</a></div></header>
+<div class="wrap">
+<div class="card"><div class="ctl">
+<label>기준 시점(중국시간, 비우면 실시간)</label>
+<input type="datetime-local" id="asof"><button onclick="setAsof()">보기</button><button onclick="clearAsof()">실시간</button></div></div>
+<div id="asofBanner"></div>
+<div id="cards"></div>
+
+<div class="card"><b>구간 테스트 (과거 재현)</b>
+<div class="ctl" style="margin-top:8px">
+<select id="tsym"></select>
+<input type="date" id="tfrom" value="2022-12-20"><span>~</span><input type="date" id="tto" value="2023-01-15">
+<button class="pri" onclick="runTest()">테스트 실행</button>
+<button onclick="preset()">2022-12-20~2023-01-15 BTC</button></div>
+<div id="tout" class="muted" style="margin-top:6px">날짜를 고르고 실행하면, 그 기간에 이 대시보드가 매일 어떤 단계를 보였는지 보여줍니다.</div></div>
+
+<div class="card muted">
+<b style="color:#cbd5e1">단계 기준</b><br>
+1차 확정(~70%): 최근 7일 안에 4시간 밴드폭이 120봉 중 하위 10% 이하로 수축 → 4시간 종가가 구름 상단과 200봉선 위, 4시간 RSI 65 이상. 무효가 = 직전 30일 최저가.<br>
+2차 확정(~80%): 1차 뒤 눌림(4시간 RSI 55 이하) → 200봉선 위 + 1시간 정배열(5>20>50>100>200) 48시간 밀도 75% 이상.<br>
+최종 확인(~85–90%): 일봉 종가가 일봉 구름·200일선·20주선 위 + 일봉 RSI 70 이상.<br>
+무효가 아래 4시간 마감, 또는 2차 이후 4시간 200봉선 3% 아래 마감 시 단계 초기화. 확률은 2019·2023 BTC 사례 기반 추정치이며, 바이낸스 선물(USDⓈ-M) 캔들 기준입니다. 투자 자문이 아닙니다.</div>
+</div>
+<script>
+const SYMS=[['BTC','BTCUSDT'],['ETH','ETHUSDT'],['COIN','COINUSDT'],['ZEC','ZECUSDT'],['LINK','LINKUSDT']];
+const F='https://fapi.binance.com',DAY=864e5;
+const STG=[['추세전환 전','','#4b5563'],['1차 확정','~70%','#d97706'],['2차 확정','~80%','#16a34a'],['최종 확인','~85–90%','#047857']];
+let ASOF=null,timer=null;
+
+async function kl(sym,iv,limit,end){let u=`${F}/fapi/v1/klines?symbol=${sym}&interval=${iv}&limit=${Math.min(limit,1500)}`;if(end)u+=`&endTime=${end}`;
+ const r=await fetch(u);if(!r.ok)throw Error(sym+' '+iv+' '+r.status);
+ return (await r.json()).map(k=>({t:k[0],T:k[6],h:+k[2],l:+k[3],c:+k[4]}))}
+async function klN(sym,iv,n,end){let out=[],e=end;while(out.length<n){const need=Math.min(n-out.length,1500);const b=await kl(sym,iv,need,e);if(!b.length)break;out=b.concat(out);e=b[0].t-1;if(b.length<need)break}return out}
+
+const sma=(a,n)=>{const o=Array(a.length).fill(null);let s=0;for(let i=0;i<a.length;i++){s+=a[i];if(i>=n)s-=a[i-n];if(i>=n-1)o[i]=s/n}return o};
+function rsiF(c,n=14){const o=Array(c.length).fill(null);if(c.length<=n)return o;let g=0,l=0;
+ for(let i=1;i<=n;i++){const d=c[i]-c[i-1];if(d>0)g+=d;else l-=d}g/=n;l/=n;o[n]=l==0?100:100-100/(1+g/l);
+ for(let i=n+1;i<c.length;i++){const d=c[i]-c[i-1];g=(g*(n-1)+Math.max(d,0))/n;l=(l*(n-1)+Math.max(-d,0))/n;o[i]=l==0?100:100-100/(1+g/l)}return o}
+function mid(H,L,i,n){if(i<n-1)return null;let hh=-Infinity,ll=Infinity;for(let k=i-n+1;k<=i;k++){if(H[k]>hh)hh=H[k];if(L[k]<ll)ll=L[k]}return (hh+ll)/2}
+function ichi(b){const H=b.map(x=>x.h),L=b.map(x=>x.l),n=b.length,A=[],B=[],kij=[],top=Array(n).fill(null);
+ for(let i=0;i<n;i++){const te=mid(H,L,i,9);kij[i]=mid(H,L,i,26);A[i]=te!=null&&kij[i]!=null?(te+kij[i])/2:null;B[i]=mid(H,L,i,52)}
+ for(let i=26;i<n;i++){const a=A[i-26],bb=B[i-26];if(a!=null&&bb!=null)top[i]=Math.max(a,bb)}return {top,kij}}
+function bbPct(c){const n=c.length,w=Array(n).fill(null),p=Array(n).fill(null);
+ for(let i=19;i<n;i++){let m=0;for(let k=i-19;k<=i;k++)m+=c[k];m/=20;let v=0;for(let k=i-19;k<=i;k++)v+=(c[k]-m)**2;w[i]=4*Math.sqrt(v/20)/m}
+ for(let i=138;i<n;i++){let cnt=0;for(let k=i-119;k<=i;k++)if(w[k]<=w[i])cnt++;p[i]=cnt/120*100}return p}
+
+async function load(sym,end,days){const [h4,d1,w1,h1]=await Promise.all([klN(sym,'4h',days*6+420,end),kl(sym,'1d',Math.min(days+340,1500),end),kl(sym,'1w',60,end),klN(sym,'1h',days*24+300,end)]);
+ const c4=h4.map(x=>x.c),c1=h1.map(x=>x.c),cd=d1.map(x=>x.c);
+ const m=[5,20,50,100,200].map(n=>sma(c1,n));const den=Array(c1.length).fill(null);
+ const al=c1.map((_,i)=>m[4][i]!=null&&m[0][i]>m[1][i]&&m[1][i]>m[2][i]&&m[2][i]>m[3][i]&&m[3][i]>m[4][i]?1:0);
+ for(let i=47;i<c1.length;i++){if(m[4][i-47]==null)continue;let s=0;for(let k=i-47;k<=i;k++)s+=al[k];den[i]=s/48}
+ return {h4:{b:h4,c:c4,s200:sma(c4,200),rsi:rsiF(c4),ich:ichi(h4),bbp:bbPct(c4)},h1:{b:h1,den},
+  dd:{b:d1,c:cd,s200:sma(cd,200),rsi:rsiF(cd),ich:ichi(d1)},w:{b:w1,s20:sma(w1.map(x=>x.c),20)}}}
+
+function machine(P,fromT,toT){const H=P.h4,b=H.b;let prev=true,st=0,inv=null,pulled=false,since=null,ev=[],snap=[],jd=-1,j1=-1,jw=-1;
+ for(let i=0;i<b.length;i++){const t=b[i].T;if(t>toT)break;
+  while(jd+1<P.dd.b.length&&P.dd.b[jd+1].T<=t)jd++;while(j1+1<P.h1.b.length&&P.h1.b[j1+1].T<=t)j1++;while(jw+1<P.w.b.length&&P.w.b[jw+1].T<=t)jw++;
+  if(t<fromT||i<180)continue;
+  const c=H.c[i],s2=H.s200[i],top=H.ich.top[i],r=H.rsi[i];let mn=Infinity;for(let k=i-41;k<=i;k++)if(H.bbp[k]!=null&&H.bbp[k]<mn)mn=H.bbp[k];
+  const den=j1>=0?P.h1.den[j1]:null,dc=jd>=0?P.dd.c[jd]:null,dtop=jd>=0?P.dd.ich.top[jd]:null,dr=jd>=0?P.dd.rsi[jd]:null,ds2=jd>=0?P.dd.s200[jd]:null,w20=jw>=0?P.w.s20[jw]:null;
+  const g1=[mn<=10,top!=null&&c>top,s2!=null&&c>s2,r!=null&&r>=65];
+  const g2=[pulled,s2!=null&&c>s2,den!=null&&den>=.75];
+  const fin=[dtop!=null&&dc>dtop,dr!=null&&dr>=70,ds2!=null&&dc>ds2,w20!=null&&dc>w20];
+  if(st>=1&&c<inv){ev.push({t,st:0,txt:'무효(30일 저점 이탈)',p:c});st=0;inv=null;pulled=false;since=t}
+  else if(st>=2&&s2!=null&&c<s2*0.97){ev.push({t,st:0,txt:'추세 이탈(200봉선 -3%)',p:c});st=0;inv=null;pulled=false;since=t}
+  const all1=g1.every(Boolean);
+  if(st===0&&all1&&!prev){let lo=Infinity;for(let k=i-179;k<=i;k++)lo=Math.min(lo,b[k].l);st=1;inv=lo;pulled=false;since=t;ev.push({t,st:1,txt:'1차 확정',p:c})}
+  else if(st===1){if(r!=null&&r<=55)pulled=true;g2[0]=pulled;if(g2.every(Boolean)){st=2;since=t;ev.push({t,st:2,txt:'2차 확정',p:c})}}
+  else if(st===2&&fin.every(Boolean)){st=3;since=t;ev.push({t,st:3,txt:'최종 확인',p:c})}
+  prev=all1;
+  snap.push({t,st,c,s2,top,r,mn,den,dc,dtop,dr,ds2,w20,g1,g2:[st>=1&&pulled||st>=2,g2[1],g2[2]],fin,inv,since})}
+ return {st,inv,ev,snap}}
+
+const cn=t=>new Date(t+8*36e5).toISOString().slice(0,16).replace('T',' ');
+const cd8=t=>new Date(t+8*36e5).toISOString().slice(0,10);
+function f(x){if(x==null||isNaN(x))return '-';const a=Math.abs(x);return a>=1000?Math.round(x).toLocaleString('en-US'):a>=10?x.toFixed(2):x.toFixed(3)}
+const pct=x=>x==null?'-':Math.round(x*100)+'%';
+const ck=(b,txt)=>`<div class="ck ${b?'ok':''}">${b?'✅':'⬜'} ${txt}</div>`;
+function todo(st,s,M){const n1=s.g1.filter(Boolean).length;
+ if(st===0)return `대기. 1차 조건 ${n1}/4 충족 — 추격 매수 금지`;
+ if(st===1)return `1/3 매수 가능 구간. 4시간 종가가 무효가 ${f(M.inv)} 아래면 정리`;
+ if(st===2)return `2/3까지 가능. 4시간 200봉선(${f(s.s2)}) 근처 눌림에서. ${f(s.s2*0.97)} 아래 마감 시 추세 이탈`;
+ return `나머지 1/3 가능. 추격보다 눌림. ${f(s.s2*0.97)} 아래 4시간 마감 시 추세 이탈`}
+
+function card(name,M,price){const s=M.snap[M.snap.length-1];if(!s)return `<div class="card"><div class="name">${name}</div><div class="muted">데이터 부족</div></div>`;
+ const [lab,prob,col]=STG[M.st];const evs=M.ev.slice(-3).reverse().map(e=>`${cn(e.t)} ${e.txt} @ ${f(e.p)}`).join('<br>');
+ return `<div class="card"><div class="top"><div><span class="name">${name}</span> <span class="px">${f(price)}</span></div>
+ <span class="badge" style="background:${col}">${lab} ${prob}</span></div>
+ ${M.st>0?`<div class="muted">${cn(s.since)}부터 · 무효가 ${f(M.inv)}</div>`:''}
+ <div class="todo">${todo(M.st,s,M)}</div>
+ <div class="grp"><b>1차 확정 조건 (~70%)</b>
+ ${ck(s.g1[0],`4시간 밴드 수축 (최근 7일 최저 ${s.mn==Infinity?'-':Math.round(s.mn)}% ≤10%)`)}
+ ${ck(s.g1[1],`4시간 종가 > 구름 상단 ${f(s.top)}`)}
+ ${ck(s.g1[2],`4시간 종가 > 200봉선 ${f(s.s2)}`)}
+ ${ck(s.g1[3],`4시간 RSI ≥65 (지금 ${s.r==null?'-':s.r.toFixed(0)})`)}</div>
+ <div class="grp"><b>2차 확정 조건 (~80%)</b>
+ ${ck(M.st>=1&&s.g2[0],'1차 뒤 눌림 (4시간 RSI ≤55)')}
+ ${ck(s.g2[1],`200봉선 위 유지`)}
+ ${ck(s.g2[2],`1시간 정배열 밀도 ≥75% (지금 ${pct(s.den)})`)}</div>
+ <div class="grp"><b>최종 확인 조건 (~85–90%)</b>
+ ${ck(s.fin[0],`일봉 종가 > 일봉 구름 ${f(s.dtop)}`)}
+ ${ck(s.fin[1],`일봉 RSI ≥70 (지금 ${s.dr==null?'-':s.dr.toFixed(0)})`)}
+ ${ck(s.fin[2],`200일선 위 ${f(s.ds2)}`)}
+ ${ck(s.fin[3],`20주선 위 ${f(s.w20)}`)}</div>
+ <div class="ev">${evs?'최근 신호<br>'+evs:'최근 120일 신호 없음'}</div></div>`}
+
+async function refresh(){const end=ASOF||Date.now();const box=document.getElementById('cards');
+ document.getElementById('asofBanner').innerHTML=ASOF?`<div class="asof">과거 시점 재현: ${cn(ASOF)} (중국시간) 기준 마감된 봉만 사용</div>`:'';
+ const out=await Promise.all(SYMS.map(async([n,s])=>{try{const P=await load(s,ASOF||undefined,120);const M=machine(P,end-120*DAY,end);
+  const last=P.h4.b.filter(x=>x.t<=end);return card(n,M,last.length?last[last.length-1].c:null)}catch(e){return `<div class="card"><div class="name">${n}</div><div class="err">불러오기 실패: ${e.message}</div></div>`}}));
+ box.innerHTML=out.join('');document.getElementById('upd').textContent=(ASOF?'재현 기준 ':'갱신 ')+cn(ASOF||Date.now())+' (중국시간)'+(ASOF?'':' · 5분마다 자동 갱신')}
+
+function setAsof(){const v=document.getElementById('asof').value;if(!v)return clearAsof();ASOF=Date.parse(v+':00+08:00');clearInterval(timer);refresh()}
+function clearAsof(){ASOF=null;document.getElementById('asof').value='';refresh();clearInterval(timer);timer=setInterval(refresh,3e5)}
+
+async function runTest(){const sym=document.getElementById('tsym').value,o=document.getElementById('tout');
+ const S=Date.parse(document.getElementById('tfrom').value+'T00:00:00+08:00'),E=Date.parse(document.getElementById('tto').value+'T23:59:59+08:00');
+ if(!(E>S))return o.innerHTML='<span class="err">날짜를 확인해 주세요</span>';o.textContent='계산 중…';
+ try{const endF=Math.min(Date.now(),E+92*DAY),days=Math.ceil((endF-S)/DAY)+75;const P=await load(sym,endF,days);const M=machine(P,S-75*DAY,E);
+  const b=P.h4.b,after=(t,d)=>{const x=b.find(k=>k.T>=t+d*DAY);return x?x.c:null};
+  const ret=(p,q)=>q==null?'-':((q/p-1)*100).toFixed(0)+'%';
+  const evs=M.ev.map(e=>`<tr><td>${cn(e.t)}</td><td>${e.txt}</td><td>${f(e.p)}</td><td>${ret(e.p,after(e.t,30))}</td><td>${ret(e.p,after(e.t,90))}</td></tr>`).join('');
+  const byDay={};M.snap.filter(s=>s.t>=S).forEach(s=>byDay[cd8(s.t)]=s);
+  const rows=Object.entries(byDay).map(([d,s])=>`<tr><td>${d.slice(5)}</td><td>${f(s.c)}</td><td style="color:${STG[s.st][2]==='#4b5563'?'#9ca3af':STG[s.st][2]}">${STG[s.st][0]}</td><td>${s.r==null?'-':s.r.toFixed(0)}</td><td>${s.s2!=null&&s.c>s.s2?'위':'아래'}</td><td>${pct(s.den)}</td><td>${s.dr==null?'-':s.dr.toFixed(0)}</td></tr>`).join('');
+  o.innerHTML=`<b>${sym} 신호 (계산 시작 ${cd8(S-75*DAY)})</b><table><tr><th>시점(중국)</th><th>신호</th><th>가격</th><th>30일</th><th>90일</th></tr>${evs||'<tr><td colspan=5>신호 없음</td></tr>'}</table>
+  <b style="display:block;margin-top:10px">날짜별 화면 상태 (그날 마지막 4시간봉 기준)</b><table><tr><th>날짜</th><th>종가</th><th>단계</th><th>4h RSI</th><th>200봉선</th><th>1h 밀도</th><th>일 RSI</th></tr>${rows}</table>`}
+ catch(e){o.innerHTML=`<span class="err">실패: ${e.message}</span>`}}
+function preset(){document.getElementById('tsym').value='BTCUSDT';document.getElementById('tfrom').value='2022-12-20';document.getElementById('tto').value='2023-01-15';runTest()}
+
+document.getElementById('tsym').innerHTML=SYMS.map(([n,s])=>`<option value="${s}">${n}</option>`).join('');
+const q=new URLSearchParams(location.search).get('asof');if(q){ASOF=Date.parse(q+'+08:00');document.getElementById('asof').value=q;refresh()}else clearAsof();
+</script></body></html>

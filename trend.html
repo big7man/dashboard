@@ -46,13 +46,13 @@ th,td{padding:5px 4px;border-bottom:1px solid #262a33;text-align:right}th:first-
 
 <div class="card muted">
 <b style="color:#cbd5e1">단계 기준</b><br>
-1차 확정(~70%): 최근 7일 안에 4시간 밴드폭이 120봉 중 하위 10% 이하로 수축 → 4시간 종가가 구름 상단과 200봉선 위, 4시간 RSI 65 이상. 무효가 = 직전 30일 최저가.<br>
+1차 확정(~70%): 최근 7일 안에 4시간 밴드폭이 120봉 중 하위 10% 이하로 수축 → 4시간 종가가 구름 상단과 200봉선 위, 4시간 RSI 65 이상, 그리고 4시간 200봉선이 아직 하락·횡보 중(12봉 전보다 높지 않음 — 이미 오르는 중이면 가짜 신호가 많았음).<br>
 2차 확정(~80%): 1차 뒤 눌림(4시간 RSI 55 이하) → 200봉선 위 + 1시간 정배열(5>20>50>100>200) 48시간 밀도 75% 이상.<br>
 최종 확인(~85–90%): 일봉 종가가 일봉 구름·200일선·20주선 위 + 일봉 RSI 70 이상.<br>
-무효가 아래 4시간 마감, 또는 2차 이후 4시간 200봉선 3% 아래 마감 시 단계 초기화. 확률은 2019·2023 BTC 사례 기반 추정치이며, 바이낸스 선물(USDⓈ-M) 캔들 기준입니다. COIN은 미국 주식 연동 선물이라 장 마감·주말 가격이 실제 주식과 다를 수 있습니다. SOXX·SOXL은 Twelve Data 키가 있으면 실제 주식 정규장 1시간봉으로 계산합니다(4시간봉·일봉·주봉은 1시간봉을 묶어서 만듦, 하루 7개 1시간봉이라 같은 봉 개수라도 코인보다 긴 기간). 투자 자문이 아닙니다.</div>
+1차부터 4시간 종가가 200봉선 3% 아래로 마감하면 정리(단계 초기화). 30일 저점 이탈도 초기화. 확률은 2019·2023 BTC 사례 기반 추정치이며, 바이낸스 선물(USDⓈ-M) 캔들 기준입니다. COIN은 미국 주식 연동 선물이라 장 마감·주말 가격이 실제 주식과 다를 수 있습니다. SOXX·SOXL·BMNR·BMNU는 Twelve Data 키가 있으면 실제 주식 정규장 1시간봉으로 계산합니다(4시간봉·일봉·주봉은 1시간봉을 묶어서 만듦, 하루 7개 1시간봉이라 같은 봉 개수라도 코인보다 긴 기간). 투자 자문이 아닙니다.</div>
 </div>
 <script>
-const SYMS=[['BTC','BTCUSDT'],['ETH','ETHUSDT'],['COIN','COINUSDT'],['ZEC','ZECUSDT'],['LINK','LINKUSDT'],['SOXX','SOXXUSDT','SOXX'],['SOXL','SOXLUSDT','SOXL']];
+const SYMS=[['BTC','BTCUSDT'],['ETH','ETHUSDT'],['COIN','COINUSDT'],['ZEC','ZECUSDT'],['LINK','LINKUSDT'],['SOXX','SOXXUSDT','SOXX'],['SOXL','SOXLUSDT','SOXL'],['AAVE','AAVEUSDT'],['MORPHO','MORPHOUSDT'],['BMNR','BMNRUSDT','BMNR'],['BMNU','BMNRUSDT','BMNU']];
 const F='https://fapi.binance.com',DAY=864e5;
 const STG=[['추세전환 전','','#4b5563'],['1차 확정','~70%','#d97706'],['2차 확정','~80%','#16a34a'],['최종 확인','~85–90%','#047857']];
 let ASOF=null,timer=null;
@@ -104,17 +104,18 @@ function machine(P,fromT,toT){const H=P.h4,b=H.b;let prev=true,st=0,inv=null,pul
   if(t<fromT||i<140)continue;
   const c=H.c[i],s2=H.s200[i],top=H.ich.top[i],r=H.rsi[i];let mn=Infinity;for(let k=i-41;k<=i;k++)if(H.bbp[k]!=null&&H.bbp[k]<mn)mn=H.bbp[k];
   const den=j1>=0?P.h1.den[j1]:null,dc=jd>=0?P.dd.c[jd]:null,dtop=jd>=0?P.dd.ich.top[jd]:null,dr=jd>=0?P.dd.rsi[jd]:null,ds2=jd>=0?P.dd.s200[jd]:null,w20=jw>=0?P.w.s20[jw]:null;
-  const g1=[mn<=10,top!=null&&c>top,s2!=null&&c>s2,r!=null&&r>=65];
+  const s2p=i>=12?H.s200[i-12]:null;
+  const g1=[mn<=10,top!=null&&c>top,s2!=null&&c>s2,r!=null&&r>=65,s2!=null&&s2p!=null&&s2<=s2p];
   const g2=[pulled,s2!=null&&c>s2,den!=null&&den>=.75];
   const fin=[dtop!=null&&dc>dtop,dr!=null&&dr>=70,ds2!=null&&dc>ds2,w20!=null&&dc>w20];
   if(st>=1&&c<inv){ev.push({t,st:0,txt:'무효(30일 저점 이탈)',p:c});st=0;inv=null;pulled=false;since=t}
-  else if(st>=2&&s2!=null&&c<s2*0.97){ev.push({t,st:0,txt:'추세 이탈(200봉선 -3%)',p:c});st=0;inv=null;pulled=false;since=t}
+  else if(st>=1&&s2!=null&&c<s2*0.97){ev.push({t,st:0,txt:'추세 이탈(200봉선 -3%)',p:c});st=0;inv=null;pulled=false;since=t}
   const all1=g1.every(Boolean);
   if(st===0&&all1&&!prev){let lo=Infinity;for(let k=Math.max(0,i-179);k<=i;k++)lo=Math.min(lo,b[k].l);st=1;inv=lo;pulled=false;since=t;ev.push({t,st:1,txt:'1차 확정',p:c})}
   else if(st===1){if(r!=null&&r<=55)pulled=true;g2[0]=pulled;if(g2.every(Boolean)){st=2;since=t;ev.push({t,st:2,txt:'2차 확정',p:c})}}
   else if(st===2&&fin.every(Boolean)){st=3;since=t;ev.push({t,st:3,txt:'최종 확인',p:c})}
   prev=all1;
-  snap.push({t,st,c,s2,top,r,mn,den,dc,dtop,dr,ds2,w20,g1,g2:[st>=1&&pulled||st>=2,g2[1],g2[2]],fin,inv,since})}
+  snap.push({t,st,c,s2,s2p,top,r,mn,den,dc,dtop,dr,ds2,w20,g1,g2:[st>=1&&pulled||st>=2,g2[1],g2[2]],fin,inv,since})}
  return {st,inv,ev,snap}}
 
 const cn=t=>new Date(t+8*36e5).toISOString().slice(0,16).replace('T',' ');
@@ -123,8 +124,8 @@ function f(x){if(x==null||isNaN(x))return '-';const a=Math.abs(x);return a>=1000
 const pct=x=>x==null?'-':Math.round(x*100)+'%';
 const ck=(b,txt)=>`<div class="ck ${b?'ok':''}">${b?'✅':'⬜'} ${txt}</div>`;
 function todo(st,s,M){const n1=s.g1.filter(Boolean).length;
- if(st===0)return `대기. 1차 조건 ${n1}/4 충족 — 추격 매수 금지`;
- if(st===1)return `1/3 매수 가능 구간. 4시간 종가가 무효가 ${f(M.inv)} 아래면 정리`;
+ if(st===0)return `대기. 1차 조건 ${n1}/5 충족 — 추격 매수 금지`;
+ if(st===1)return `1/3 매수 가능 구간. 4시간 종가 ${f(s.s2*0.97)}(200봉선 −3%) 아래면 정리`;
  if(st===2)return `2/3까지 가능. 4시간 200봉선(${f(s.s2)}) 근처 눌림에서. ${f(s.s2*0.97)} 아래 마감 시 추세 이탈`;
  return `나머지 1/3 가능. 추격보다 눌림. ${f(s.s2*0.97)} 아래 4시간 마감 시 추세 이탈`}
 
@@ -132,16 +133,17 @@ function card(name,M,price,src,td){const s=M.snap[M.snap.length-1];if(!s)return 
  const [lab,prob,col]=STG[M.st];const evs=M.ev.slice(-3).reverse().map(e=>`${cn(e.t)} ${e.txt} @ ${f(e.p)}`).join('<br>');
  return `<div class="card"><div class="top"><div><span class="name">${name}</span> <span class="px">${f(price)}</span></div>
  <span class="badge" style="background:${col}">${lab} ${prob}</span></div>
- ${M.st>0?`<div class="muted">${cn(s.since)}부터 · 무효가 ${f(M.inv)}</div>`:''}
+ ${M.st>0?`<div class="muted">${cn(s.since)}부터 · 손절 ${f(s.s2*0.97)} (200봉선 −3%)</div>`:''}
  ${s.s2==null?`<div class="muted" style="color:#fbbf24">바이낸스 상장 기간이 짧아 200봉선·일봉 조건 계산 불가${name==='SOXX'?' → 단계 판단은 SOXL 카드 참고':''}</div>`:''}
- ${td?`<div class="muted">데이터: ${src}${tdKey()?'':' — 위에 Twelve Data 키를 넣으면 주식 데이터로 전환'}</div>`:''}
- ${name==='SOXL'?'<div class="muted">3배 레버리지 ETF — 횡보 구간 감가</div>':''}
+ ${td?`<div class="muted">데이터: ${src}${name==='BMNU'&&!tdKey()?' — BMNU는 바이낸스에 없어 <b>BMNR 선물로 대신 계산</b>(가격도 BMNR)':''}${tdKey()?'':' — 위에 Twelve Data 키를 넣으면 주식 데이터로 전환'}</div>`:''}
+ ${name==='SOXL'?'<div class="muted">3배 레버리지 ETF — 횡보 구간 감가</div>':''}${name==='BMNU'?'<div class="muted">BMNR 2배 레버리지 ETF — 횡보 때 보유 금지, 10거래일 시간 손절</div>':''}
  <div class="todo">${todo(M.st,s,M)}</div>
  <div class="grp"><b>1차 확정 조건 (~70%)</b>
  ${ck(s.g1[0],`4시간 밴드 수축 (최근 7일 최저 ${s.mn==Infinity?'-':Math.round(s.mn)}% ≤10%)`)}
  ${ck(s.g1[1],`4시간 종가 > 구름 상단 ${f(s.top)}`)}
  ${ck(s.g1[2],`4시간 종가 > 200봉선 ${f(s.s2)}`)}
- ${ck(s.g1[3],`4시간 RSI ≥65 (지금 ${s.r==null?'-':s.r.toFixed(0)})`)}</div>
+ ${ck(s.g1[3],`4시간 RSI ≥65 (지금 ${s.r==null?'-':s.r.toFixed(0)})`)}
+ ${ck(s.g1[4],`200봉선 하락·횡보 중 (가짜 신호 필터)`)}</div>
  <div class="grp"><b>2차 확정 조건 (~80%)</b>
  ${ck(M.st>=1&&s.g2[0],'1차 뒤 눌림 (4시간 RSI ≤55)')}
  ${ck(s.g2[1],`200봉선 위 유지`)}
